@@ -1,0 +1,477 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>ГБПОУ КБТ</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <link rel="stylesheet" href="/static/styles.css?v=apple2" />
+</head>
+<body>
+  <div id="app" class="app">
+    <header class="ios-navbar">
+      <button id="btn-profile-pill" class="ios-profile-btn pressable" type="button" title="Настроить профиль">
+        <span class="status-dot"></span>
+        <span id="user-badge">Выбрать группу</span>
+        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+      </button>
+
+      <div style="display:flex;align-items:center;gap:8px;">
+        <button id="btn-admin" class="ios-circle-btn pressable hidden" type="button" aria-label="Админ-панель" title="Модерация и очистка">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2l8 4v6c0 5.5-3.8 10.7-8 12-4.2-1.3-8-6.5-8-12V6l8-4z"/>
+          </svg>
+        </button>
+        <button id="btn-refresh" class="ios-circle-btn pressable" type="button" aria-label="Обновить">
+          <svg id="refresh-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+            <polyline points="21 3 21 9 15 9"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- TAB 1: ESPORTS -->
+    <main id="view-esports" class="view active">
+      <h1 class="ios-large-title">Киберспорт</h1>
+
+      <section class="ios-card">
+        <div class="club-row">
+          <div class="club-squircle">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="2" y="6" width="20" height="12" rx="4"/>
+              <path d="M6 12h4M8 10v4M15 11h.01M18 13h.01"/>
+            </svg>
+          </div>
+          <div class="club-info">
+            <div id="esp-title" class="club-title">КБТ Движуха</div>
+            <div id="esp-text" class="club-sub">Команды, поиск тиммейтов и турниры колледжа</div>
+          </div>
+          <a id="esp-group-link" href="#" target="_blank" rel="noopener noreferrer" class="ios-tint-pill pressable">
+            Чат
+            <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7"/><polyline points="8 7 17 7 17 16"/></svg>
+          </a>
+        </div>
+
+        <div class="ios-hairline"></div>
+
+        <div class="actions-grid">
+          <button id="btn-open-player-modal" class="btn btn-primary pressable ripple-host" type="button">Моя анкета</button>
+          <button id="btn-open-team-modal" class="btn btn-secondary pressable ripple-host" type="button">Создать команду</button>
+        </div>
+      </section>
+
+      <div id="esp-games-filter" class="chips-row" aria-label="Дисциплины"></div>
+
+      <div class="segmented" id="esp-segmented" style="--seg-idx: 0;" role="tablist">
+        <div class="seg-glider" aria-hidden="true"></div>
+        <button class="seg-btn active" data-esptab="teams" data-idx="0" type="button">Команды</button>
+        <button class="seg-btn" data-esptab="players" data-idx="1" type="button">Игроки</button>
+        <button class="seg-btn" data-esptab="my" data-idx="2" type="button">
+          <span>Моё</span>
+          <span id="apps-badge" class="badge hidden">0</span>
+        </button>
+      </div>
+
+      <div id="esp-teams-wrap" class="stack">
+        <div class="search-toolbar">
+          <div class="ios-searchbar">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input id="esp-team-search" type="search" placeholder="Поиск команды, роли, тега..." autocomplete="off" />
+            <button id="esp-team-search-clear" class="search-clear hidden" type="button" aria-label="Очистить">✕</button>
+          </div>
+          <button id="btn-only-open-teams" class="filter-toggle-pill pressable" type="button">Открыт набор</button>
+        </div>
+        <div id="esp-teams-list" class="stack"></div>
+      </div>
+
+      <div id="esp-players-wrap" class="stack hidden">
+        <div class="ios-searchbar">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <input id="esp-player-search" type="search" placeholder="Поиск по нику, рангу, роли, группе..." autocomplete="off" />
+          <button id="esp-player-search-clear" class="search-clear hidden" type="button" aria-label="Очистить">✕</button>
+        </div>
+        <div class="toolbar-row">
+          <div class="pill-switch" id="player-view-switch" style="--pill-idx: 0;">
+            <div class="pill-glider" aria-hidden="true"></div>
+            <button class="pill-btn active" data-pview="list" data-idx="0" type="button">Список</button>
+            <button class="pill-btn" data-pview="deck" data-idx="1" type="button">Колода</button>
+          </div>
+          <select id="esp-status-filter" class="ios-select-pill">
+            <option value="">Все статусы</option>
+            <option value="looking">Ищу команду</option>
+            <option value="standin">На замену</option>
+            <option value="not_looking">Занят в команде</option>
+          </select>
+        </div>
+        <div id="esp-players-list" class="stack"></div>
+        <div id="esp-players-deck" class="stack hidden"></div>
+      </div>
+
+      <div id="esp-my-panel" class="stack hidden"></div>
+    </main>
+
+    <!-- TAB 2: SCHEDULE -->
+    <main id="view-schedule" class="view">
+      <h1 class="ios-large-title">Расписание</h1>
+
+      <div class="segmented" id="sch-role-seg" style="--seg-idx: 0; margin-bottom: 12px;">
+        <div class="seg-glider" aria-hidden="true"></div>
+        <button class="seg-btn sch-role-btn active" data-role="student" data-idx="0" type="button">Студент</button>
+        <button class="seg-btn sch-role-btn" data-role="teacher" data-idx="1" type="button" style="grid-column: span 2;">Преподаватель</button>
+      </div>
+      <select id="sch-mode" class="hidden">
+        <option value="student">Студент</option>
+        <option value="teacher">Преподаватель</option>
+      </select>
+
+      <section class="ios-group">
+        <div class="ios-cell">
+          <span class="ios-cell-label">Корпус</span>
+          <select id="sch-campus" class="ios-cell-select">
+            <option value="it">1905 года</option>
+            <option value="economy">Авиамоторная</option>
+            <option value="both">Оба корпуса</option>
+          </select>
+        </div>
+        <div class="ios-cell">
+          <span class="ios-cell-label" id="sch-target-lbl">Группа</span>
+          <input id="sch-search" class="ios-cell-input" placeholder="Выбрать..." list="sch-targets-list" />
+          <datalist id="sch-targets-list"></datalist>
+        </div>
+        <div class="ios-cell">
+          <span class="ios-cell-label">Дата</span>
+          <select id="sch-date" class="ios-cell-select"></select>
+        </div>
+      </section>
+
+      <div id="sch-live-banner" class="ios-live-card hidden"></div>
+      <div id="sch-lessons" class="stack"></div>
+    </main>
+
+    <!-- TAB 3: NOTIFICATIONS -->
+    <main id="view-notifications" class="view">
+      <h1 class="ios-large-title">Уведомления</h1>
+
+      <div class="ios-section-header">ЕЖЕДНЕВНЫЕ СВОДКИ</div>
+      <section class="ios-group">
+        <div class="ios-cell">
+          <div>
+            <div class="ios-cell-label">Утренняя сводка</div>
+            <div class="ios-cell-sub">Все пары на сегодня утром</div>
+          </div>
+          <label class="ios-switch">
+            <input type="checkbox" id="ntf-morning-on" />
+            <span class="ios-switch-track"></span>
+          </label>
+        </div>
+        <div class="ios-cell">
+          <span class="ios-cell-label">Время утром</span>
+          <input type="time" id="ntf-morning-time" class="ios-time-pill" value="07:30" />
+        </div>
+        <div class="ios-cell">
+          <div>
+            <div class="ios-cell-label">Вечерняя сводка</div>
+            <div class="ios-cell-sub">Пары на завтрашний день</div>
+          </div>
+          <label class="ios-switch">
+            <input type="checkbox" id="ntf-evening-on" />
+            <span class="ios-switch-track"></span>
+          </label>
+        </div>
+        <div class="ios-cell">
+          <span class="ios-cell-label">Время вечером</span>
+          <input type="time" id="ntf-evening-time" class="ios-time-pill" value="20:00" />
+        </div>
+      </section>
+
+      <div class="ios-section-header">ЗВОНКИ И ПЕРЕМЕНЫ</div>
+      <section class="ios-group">
+        <div class="ios-cell">
+          <div>
+            <div class="ios-cell-label">Следующая пара</div>
+            <div class="ios-cell-sub">Сразу после окончания текущей</div>
+          </div>
+          <label class="ios-switch">
+            <input type="checkbox" id="ntf-next-on" />
+            <span class="ios-switch-track"></span>
+          </label>
+        </div>
+        <div class="ios-cell">
+          <span class="ios-cell-label">До каждой пары</span>
+          <select id="ntf-before-each" class="ios-cell-select">
+            <option value="0">Выкл</option>
+            <option value="5">За 5 мин</option>
+            <option value="10">За 10 мин</option>
+          </select>
+        </div>
+        <div class="ios-cell">
+          <span class="ios-cell-label">До первой пары</span>
+          <select id="ntf-lead" class="ios-cell-select">
+            <option value="0">Выкл</option>
+            <option value="15">За 15 мин</option>
+            <option value="30">За 30 мин</option>
+            <option value="60">За 60 мин</option>
+          </select>
+        </div>
+      </section>
+
+      <div class="ios-section-header">ОБНОВЛЕНИЯ</div>
+      <section class="ios-group">
+        <div class="ios-cell">
+          <div>
+            <div class="ios-cell-label">Изменения на сайте</div>
+            <div class="ios-cell-sub">Если пары обновили</div>
+          </div>
+          <label class="ios-switch">
+            <input type="checkbox" id="ntf-changes-on" />
+            <span class="ios-switch-track"></span>
+          </label>
+        </div>
+        <div class="ios-cell">
+          <span class="ios-cell-label">Писать в выходные</span>
+          <label class="ios-switch">
+            <input type="checkbox" id="ntf-empty-on" />
+            <span class="ios-switch-track"></span>
+          </label>
+        </div>
+      </section>
+
+      <button id="btn-save-notifs" class="btn btn-primary full-w pressable ripple-host" style="margin-top:6px;" type="button">
+        Сохранить
+      </button>
+    </main>
+
+    <!-- TAB 4: ABOUT -->
+    <main id="view-about" class="view">
+      <h1 class="ios-large-title">О нас</h1>
+
+      <section class="ios-card">
+        <h2 id="about-title" class="about-heading">О проекте и сборке ПК</h2>
+        <p id="about-text" class="about-copy" style="white-space:pre-line;"></p>
+        <a id="about-pc-link" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-primary full-w pressable ripple-host" style="margin-top:14px;">
+          <span>Открыть Telegram-канал</span>
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7"/><polyline points="8 7 17 7 17 16"/></svg>
+        </a>
+      </section>
+
+      <div class="ios-section-header">СЕРВИСЫ ХАБА</div>
+      <div id="hub-modules" class="ios-group"></div>
+    </main>
+
+    <!-- iOS TRANSLUCENT TAB BAR -->
+    <nav class="ios-tabbar" aria-label="Навигация">
+      <button class="nav-btn active" data-tab="esports" type="button">
+        <span class="nav-icon-wrap">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="4"/><path d="M6 12h4M8 10v4M15 11h.01M18 13h.01"/></svg>
+        </span>
+        <small>Киберспорт</small>
+      </button>
+      <button class="nav-btn" data-tab="schedule" type="button">
+        <span class="nav-icon-wrap">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="3"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
+        </span>
+        <small>Расписание</small>
+      </button>
+      <button class="nav-btn" data-tab="notifications" type="button">
+        <span class="nav-icon-wrap">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+        </span>
+        <small>Уведомления</small>
+      </button>
+      <button class="nav-btn" data-tab="about" type="button">
+        <span class="nav-icon-wrap">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/></svg>
+        </span>
+        <small>О нас</small>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Profile Sheet -->
+  <div id="modal-profile" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-box">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="modal-head">
+        <button class="ios-link-btn close-modal" type="button">Отмена</button>
+        <h3>Профиль</h3>
+        <button class="ios-close-circle close-modal" type="button" aria-label="Закрыть">✕</button>
+      </div>
+      <form id="form-profile" class="stack">
+        <div class="ios-group" style="margin-bottom:4px;">
+          <div class="ios-cell">
+            <span class="ios-cell-label">Роль</span>
+            <select id="pf-role" class="ios-cell-select">
+              <option value="student">Студент</option>
+              <option value="teacher">Преподаватель</option>
+            </select>
+          </div>
+          <div class="ios-cell">
+            <span class="ios-cell-label">Корпус</span>
+            <select id="pf-campus" class="ios-cell-select">
+              <option value="it">1905 года</option>
+              <option value="economy">Авиамоторная</option>
+              <option value="both">Оба корпуса</option>
+            </select>
+          </div>
+          <div class="ios-cell">
+            <span class="ios-cell-label">Группа / ФИО</span>
+            <input id="pf-target" class="ios-cell-input" placeholder="Введи или выбери" list="pf-targets-list" required />
+            <datalist id="pf-targets-list"></datalist>
+          </div>
+        </div>
+        <button type="submit" class="btn btn-primary full-w pressable ripple-host">Готово</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Player Sheet -->
+  <div id="modal-player" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-box">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="modal-head">
+        <button class="ios-link-btn close-modal" type="button">Отмена</button>
+        <h3 id="mp-title">Анкета игрока</h3>
+        <button class="ios-close-circle close-modal" type="button" aria-label="Закрыть">✕</button>
+      </div>
+      <form id="form-player" class="stack">
+        <select name="game_id" id="mp-game" class="input" required></select>
+        <input name="nickname" id="mp-nick" class="input" placeholder="Игровой никнейм" required minlength="2" maxlength="60" />
+        <select name="availability_status" id="mp-status" class="input">
+          <option value="looking">Ищу команду</option>
+          <option value="standin">Готов на замену (стендин)</option>
+          <option value="not_looking">Занят в команде</option>
+        </select>
+        <div class="filters-grid">
+          <input name="rank_text" id="mp-rank" class="input" placeholder="Ранг / MMR / ELO" maxlength="80" />
+          <input name="role_text" id="mp-role" class="input" placeholder="Роль" maxlength="80" />
+        </div>
+        <input name="contact" id="mp-contact" class="input" placeholder="Контакт (@username)" maxlength="100" />
+        <textarea name="bio" id="mp-bio" class="input" rows="3" placeholder="О себе, прайм-тайм, опыт" maxlength="400"></textarea>
+        <button type="submit" class="btn btn-primary full-w pressable ripple-host">Сохранить</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Team Sheet -->
+  <div id="modal-team" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-box">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="modal-head">
+        <button class="ios-link-btn close-modal" type="button">Отмена</button>
+        <h3 id="mt-title">Команда</h3>
+        <button class="ios-close-circle close-modal" type="button" aria-label="Закрыть">✕</button>
+      </div>
+      <form id="form-team" class="stack">
+        <input type="hidden" name="team_id" id="mt-id" value="" />
+        <input type="hidden" name="avatar_url" id="mt-avatar-url" value="" />
+        <div class="upload-row">
+          <div id="mt-avatar-preview" class="team-avatar lg">КБТ</div>
+          <div class="upload-controls">
+            <label class="ios-tint-pill upload-label pressable">
+              <span>Выбрать фото</span>
+              <input type="file" id="mt-avatar-file" accept="image/png,image/jpeg,image/webp" class="hidden" />
+            </label>
+            <button type="button" id="mt-avatar-clear" class="btn btn-danger btn-sm hidden">Удалить фото</button>
+            <div class="ios-cell-sub" style="width:100%;">PNG, JPG или WEBP до 2 МБ</div>
+          </div>
+        </div>
+        <select name="game_id" id="mt-game" class="input" required></select>
+        <input name="name" id="mt-name" class="input" placeholder="Название команды" required minlength="2" maxlength="60" />
+        <div class="filters-grid">
+          <input name="tag" id="mt-tag" class="input" placeholder="Тег (KBT)" maxlength="16" />
+          <input name="max_members" id="mt-max" type="number" min="1" max="20" value="5" class="input" placeholder="Мест" />
+        </div>
+        <input name="captain_nickname" id="mt-capnick" class="input" placeholder="Ник капитана" maxlength="60" />
+        <input name="needed_roles" id="mt-roles" class="input" placeholder="Кого ищете (+1 Снайпер, +1 Саппорт)" maxlength="120" />
+        <input name="contact" id="mt-contact" class="input" placeholder="Контакт (@username)" maxlength="100" />
+        <textarea name="description" id="mt-desc" class="input" rows="2" placeholder="Описание команды" maxlength="400"></textarea>
+        <button type="submit" id="mt-submit" class="btn btn-primary full-w pressable ripple-host">Создать команду</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Apply Sheet -->
+  <div id="modal-apply" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-box">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="modal-head">
+        <button class="ios-link-btn close-modal" type="button">Отмена</button>
+        <h3>Заявка</h3>
+        <button class="ios-close-circle close-modal" type="button" aria-label="Закрыть">✕</button>
+      </div>
+      <form id="form-apply" class="stack">
+        <input type="hidden" id="ma-team-id" value="" />
+        <div id="ma-team-label" class="ios-cell-sub"></div>
+        <textarea id="ma-message" class="input" rows="3" placeholder="Роль, ранг и удобное время для игр" maxlength="300"></textarea>
+        <button type="submit" class="btn btn-primary full-w pressable ripple-host">Отправить заявку</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Confirm Delete Sheet -->
+  <div id="modal-confirm" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-box">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="modal-head">
+        <button class="ios-link-btn close-modal" type="button">Отмена</button>
+        <h3>Удаление</h3>
+        <button class="ios-close-circle close-modal" type="button" aria-label="Закрыть">✕</button>
+      </div>
+      <p id="mc-text" class="about-copy" style="margin:0 0 16px;"></p>
+      <div class="filters-grid">
+        <button type="button" class="btn btn-secondary close-modal pressable">Отмена</button>
+        <button type="button" id="mc-yes" class="btn btn-danger pressable ripple-host">Удалить</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Admin Moderation & Auto-Cleanup Sheet -->
+  <div id="modal-admin" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-box">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="modal-head">
+        <button class="ios-link-btn close-modal" type="button">Готово</button>
+        <h3>Модерация</h3>
+        <button class="ios-close-circle close-modal" type="button" aria-label="Закрыть">✕</button>
+      </div>
+
+      <div class="ios-section-header">АВТОУДАЛЕНИЕ НЕАКТИВНЫХ</div>
+      <div class="ios-group">
+        <div class="ios-cell">
+          <div>
+            <div class="ios-cell-label">Срок хранения</div>
+            <div class="ios-cell-sub">Удалять без активности</div>
+          </div>
+          <select id="adm-ttl-select" class="ios-cell-select">
+            <option value="14">14 дней</option>
+            <option value="30">30 дней</option>
+            <option value="60">60 дней</option>
+            <option value="0">Выключено</option>
+          </select>
+        </div>
+        <div class="ios-cell">
+          <div>
+            <div class="ios-cell-label">Ручная очистка</div>
+            <div class="ios-cell-sub">Удалить устаревшие сейчас</div>
+          </div>
+          <button id="btn-adm-cleanup" class="ios-tint-pill pressable" type="button">Очистить</button>
+        </div>
+      </div>
+
+      <div class="row-between" style="padding:0 4px 8px;">
+        <div class="ios-section-header" style="padding:0;">ВСЕ КАРТОЧКИ</div>
+        <select id="adm-filter" class="ios-select-pill">
+          <option value="all">Все</option>
+          <option value="stale">Неактивные (7+ дн.)</option>
+          <option value="busy">Полные / Заняты</option>
+        </select>
+      </div>
+      <div id="adm-items-list" class="stack"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/static/app.js?v=apple2"></script>
+</body>
+</html>
