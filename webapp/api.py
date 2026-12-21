@@ -127,6 +127,16 @@ class AdminCleanupIn(BaseModel):
     days: int = Field(ge=1, le=365)
 
 
+class AdminAnnounceIn(BaseModel):
+    audience: str = Field(default="all", pattern="^(all|it|economy|student|teacher)$")
+    text: str = Field(min_length=2, max_length=3500)
+    add_header: bool = True
+    pin: bool = False
+    silent: bool = False
+    button_title: str = Field(default="", max_length=48)
+    button_url: str = Field(default="", max_length=300)
+
+
 def _require_admin(auth: MiniAppUser) -> None:
     settings: Settings = get_settings()
     if auth.tg_id not in settings.admin_id_set:
@@ -820,6 +830,48 @@ async def admin_delete_team(
     if existing and existing.get("avatar_url"):
         remove_uploaded_image(existing["avatar_url"], settings.resolved_uploads_dir)
     return {"ok": True}
+
+
+@api_router.post("/admin/announce")
+async def admin_send_announcement(
+    payload: AdminAnnounceIn,
+    request: Request,
+    auth: MiniAppUser = Depends(get_current_user),
+):
+    _require_admin(auth)
+    _check_user_write_limit(request, auth.tg_id, scope="announce", limit=5, window=60)
+    bot = _get_bot(request)
+    if bot is None:
+        raise HTTPException(status_code=503, detail="Telegram-бот не подключён (режим web-only)")
+
+    cleaned_text = clean_user_text(payload.text, multiline=True)
+    if len(cleaned_text) < 2:
+        raise HTTPException(status_code=400, detail="Текст анонса слишком короткий")
+
+    btn_title = clean_user_text(payload.button_title)
+    btn_url = ""
+    if payload.button_url.strip():
+        btn_url = sanitize_external_url(payload.button_url)
+        if not btn_url:
+            raise HTTPException(status_code=400, detail="Ссылка кнопки должна начинаться с https:// или http://")
+        if not btn_title:
+            btn_title = "Открыть ссылку"
+
+    from bot.handlers.admin import deliver_announcement
+
+    db = _get_db(request)
+    targets = await db.list_broadcast_targets(payload.audience)
+    stats = await deliver_announcement(
+        bot,
+        targets,
+        text=cleaned_text,
+        add_header=payload.add_header,
+        pin=payload.pin,
+        silent=payload.silent,
+        btn_title=btn_title,
+        btn_url=btn_url,
+    )
+    return {"success": True, **stats}
 
 
 @api_router.get("/about")

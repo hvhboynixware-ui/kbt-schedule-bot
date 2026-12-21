@@ -8,6 +8,7 @@ import logging
 import uvicorn
 from aiogram import Bot, Dispatcher
 from aiogram.fsm.storage.memory import MemoryStorage
+from aiogram.types import BotCommand, BotCommandScopeChat, BotCommandScopeDefault, MenuButtonWebApp, WebAppInfo
 
 from bot.config import get_settings
 from bot.db import Database
@@ -22,6 +23,31 @@ logging.basicConfig(
     format="%(asctime)s | %(levelname)-7s | %(name)s | %(message)s",
 )
 logger = logging.getLogger("kbt-bot")
+
+
+async def _configure_bot_ui(bot: Bot, settings) -> None:
+    try:
+        default_cmds = [BotCommand(command="start", description="Главное меню и расписание")]
+        await bot.set_my_commands(default_cmds, scope=BotCommandScopeDefault())
+        admin_cmds = [
+            BotCommand(command="announce", description="📢 Быстрый анонс (рассылка)"),
+            BotCommand(command="admin", description="🛠 Админ-панель"),
+            BotCommand(command="start", description="🏠 Главное меню"),
+        ]
+        for adm_id in settings.admin_id_set:
+            try:
+                await bot.set_my_commands(admin_cmds, scope=BotCommandScopeChat(chat_id=adm_id))
+            except Exception:
+                pass
+        if settings.has_https_miniapp:
+            await bot.set_chat_menu_button(
+                menu_button=MenuButtonWebApp(
+                    text="КБТ Хаб",
+                    web_app=WebAppInfo(url=settings.miniapp_url.strip()),
+                )
+            )
+    except Exception as exc:
+        logger.warning("Failed configuring bot commands/menu button: %s", exc)
 
 
 async def main(web_only: bool = False) -> None:
@@ -40,12 +66,12 @@ async def main(web_only: bool = False) -> None:
         sec_mw = BotSecurityMiddleware(limit=14, window_sec=10.0)
         dp.message.middleware(sec_mw)
         dp.callback_query.middleware(sec_mw)
+        dp.include_router(admin.router)
         dp.include_router(start.router)
         dp.include_router(schedule.router)
         dp.include_router(notifications.router)
         dp.include_router(esports.router)
         dp.include_router(about.router)
-        dp.include_router(admin.router)
     else:
         logger.warning("BOT_TOKEN не задан (или включён --web-only). Запуск только FastAPI Mini App + синхронизации расписания.")
 
@@ -63,6 +89,7 @@ async def main(web_only: bool = False) -> None:
 
     tasks: list[asyncio.Task] = [asyncio.create_task(server.serve(), name="uvicorn")]
     if bot is not None and dp is not None:
+        await _configure_bot_ui(bot, settings)
         tasks.append(
             asyncio.create_task(
                 dp.start_polling(

@@ -149,7 +149,8 @@ class ScheduleSyncService:
     async def sync_all(self, limit_days: int = 7, force: bool = False) -> tuple[dict[str, int], list[ScheduleChangeEvent]]:
         counts = {"it": 0, "economy": 0}
         all_changes: list[ScheduleChangeEvent] = []
-        async with aiohttp.ClientSession() as session:
+        connector = aiohttp.TCPConnector(happy_eyeballs_delay=0.25)
+        async with aiohttp.ClientSession(connector=connector) as session:
             for campus in ("it", "economy"):
                 try:
                     cnt, ch = await self.sync_campus(session, campus, limit_days=limit_days, force=force)

@@ -3,16 +3,20 @@ from __future__ import annotations
 
 import asyncio
 import html
-from aiogram import F, Router
-from aiogram.filters import Command
+from typing import Any, Optional
+
+from aiogram import Bot, F, Router
+from aiogram.exceptions import TelegramRetryAfter
+from aiogram.filters import Command, StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from bot.config import Settings
 from bot.db import Database
+from bot.keyboards.main_kb import BTN_ADMIN, BTN_ANNOUNCE
 from bot.services.sync import ScheduleSyncService
-from webapp.security import remove_uploaded_image
+from webapp.security import remove_uploaded_image, sanitize_external_url
 
 router = Router(name="admin")
 
@@ -27,11 +31,20 @@ ALLOWED_SETTING_KEYS = {
     "esports_group_url",
 }
 
+AUDIENCE_LABELS = {
+    "all": "Всем пользователям",
+    "it": "Корпус 1905 года",
+    "economy": "Корпус Авиамоторная",
+    "student": "Студентам",
+    "teacher": "Преподавателям",
+}
+
 
 class AdminState(StatesGroup):
     waiting_setting_value = State()
     waiting_new_game = State()
-    waiting_broadcast_text = State()
+    waiting_announce_post = State()
+    waiting_announce_btn = State()
 
 
 def _is_admin(tg_id: int, settings: Settings) -> bool:
@@ -41,6 +54,7 @@ def _is_admin(tg_id: int, settings: Settings) -> bool:
 def _admin_menu_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
+            [InlineKeyboardButton(text="📢 Быстрый анонс / рассылка", callback_data="adm:announce")],
             [
                 InlineKeyboardButton(text="📊 Статистика", callback_data="adm:stats"),
                 InlineKeyboardButton(text="🔄 Обновить расписание", callback_data="adm:sync"),
@@ -48,21 +62,455 @@ def _admin_menu_kb() -> InlineKeyboardMarkup:
             [InlineKeyboardButton(text="✏️ Редактировать «О нас» (ПК-канал)", callback_data="adm:about")],
             [InlineKeyboardButton(text="🎮 Настроить «Киберспорт»", callback_data="adm:esports")],
             [InlineKeyboardButton(text="🛡 Модерация анкет и команд", callback_data="adm:mod")],
-            [InlineKeyboardButton(text="📢 Рассылка", callback_data="adm:broadcast")],
         ]
     )
 
 
-@router.message(Command("admin"))
+def _build_announce_reply_markup(btn_title: str, btn_url: str) -> Optional[InlineKeyboardMarkup]:
+    safe_url = sanitize_external_url(btn_url)
+    title = (btn_title or "").strip()[:48]
+    if safe_url and title:
+        return InlineKeyboardMarkup(
+            inline_keyboard=[[InlineKeyboardButton(text=title, url=safe_url)]]
+        )
+    return None
+
+
+async def deliver_announcement(
+    bot: Bot,
+    targets: list[int],
+    *,
+    text: str = "",
+    src_chat_id: Optional[int] = None,
+    src_message_id: Optional[int] = None,
+    add_header: bool = True,
+    pin: bool = False,
+    silent: bool = False,
+    btn_title: str = "",
+    btn_url: str = "",
+) -> dict[str, int]:
+    """Deliver text or media announcement to target user IDs with flood-limit handling."""
+    kb = _build_announce_reply_markup(btn_title, btn_url)
+    header = "📢 <b>Анонс КБТ</b>\n\n" if add_header else ""
+    formatted_text = f"{header}{html.escape(text.strip()[:3800])}" if text else ""
+
+    ok = 0
+    fail = 0
+    pinned = 0
+    for uid in targets:
+        sent_msg_id: Optional[int] = None
+        for attempt in range(2):
+            try:
+                if src_chat_id is not None and src_message_id is not None and not text:
+                    copied = await bot.copy_message(
+                        chat_id=uid,
+                        from_chat_id=src_chat_id,
+                        message_id=src_message_id,
+                        disable_notification=silent,
+                        reply_markup=kb,
+                    )
+                    sent_msg_id = copied.message_id
+                else:
+                    sent = await bot.send_message(
+                        chat_id=uid,
+                        text=formatted_text,
+                        parse_mode="HTML",
+                        disable_web_page_preview=False,
+                        disable_notification=silent,
+                        reply_markup=kb,
+                    )
+                    sent_msg_id = sent.message_id
+                ok += 1
+                break
+            except TelegramRetryAfter as exc:
+                if attempt == 0:
+                    await asyncio.sleep(min(float(exc.retry_after) + 0.5, 15.0))
+                    continue
+                fail += 1
+            except Exception:
+                fail += 1
+                break
+
+        if pin and sent_msg_id is not None:
+            try:
+                await bot.pin_chat_message(
+                    chat_id=uid,
+                    message_id=sent_msg_id,
+                    disable_notification=True,
+                )
+                pinned += 1
+            except Exception:
+                pass
+
+        await asyncio.sleep(0.04)
+
+    return {"ok": ok, "fail": fail, "pinned": pinned, "total": len(targets)}
+
+
+async def _announce_panel_kb(db: Database, data: dict[str, Any]) -> InlineKeyboardMarkup:
+    all_cnt = len(await db.list_broadcast_targets("all"))
+    it_cnt = len(await db.list_broadcast_targets("it"))
+    ec_cnt = len(await db.list_broadcast_targets("economy"))
+    st_cnt = len(await db.list_broadcast_targets("student"))
+    tc_cnt = len(await db.list_broadcast_targets("teacher"))
+
+    is_copy = bool(data.get("src_message_id") and not data.get("text"))
+    hdr_on = bool(data.get("add_header", True))
+    pin_on = bool(data.get("pin", False))
+    silent_on = bool(data.get("silent", False))
+    has_btn = bool(data.get("btn_title") and data.get("btn_url"))
+
+    toggle_row: list[InlineKeyboardButton] = []
+    if not is_copy:
+        toggle_row.append(
+            InlineKeyboardButton(
+                text=f"🏷 Шапка: {'ВКЛ' if hdr_on else 'ВЫКЛ'}",
+                callback_data="adm:an_tog:hdr",
+            )
+        )
+    toggle_row.append(
+        InlineKeyboardButton(
+            text=f"📌 Закреп: {'ВКЛ' if pin_on else 'ВЫКЛ'}",
+            callback_data="adm:an_tog:pin",
+        )
+    )
+    toggle_row.append(
+        InlineKeyboardButton(
+            text=f"🔕 Тихо: {'ДА' if silent_on else 'НЕТ'}",
+            callback_data="adm:an_tog:silent",
+        )
+    )
+
+    btn_label = f"🔗 Кнопка: {data['btn_title'][:18]}" if has_btn else "➕ Добавить кнопку-ссылку"
+    rows: list[list[InlineKeyboardButton]] = [
+        toggle_row,
+        [
+            InlineKeyboardButton(text=btn_label, callback_data="adm:an_btn"),
+            *(
+                [InlineKeyboardButton(text="✖ Убрать кнопку", callback_data="adm:an_btn_clear")]
+                if has_btn
+                else []
+            ),
+        ],
+        [InlineKeyboardButton(text="👁 Тест себе (предпросмотр)", callback_data="adm:an_preview")],
+        [InlineKeyboardButton(text=f"🚀 Отправить ВСЕМ ({all_cnt})", callback_data="adm:an_send:all")],
+        [
+            InlineKeyboardButton(text=f"💻 1905 года ({it_cnt})", callback_data="adm:an_send:it"),
+            InlineKeyboardButton(text=f"💼 Авиамоторная ({ec_cnt})", callback_data="adm:an_send:economy"),
+        ],
+        [
+            InlineKeyboardButton(text=f"🎓 Студентам ({st_cnt})", callback_data="adm:an_send:student"),
+            InlineKeyboardButton(text=f"👨‍🏫 Преподам ({tc_cnt})", callback_data="adm:an_send:teacher"),
+        ],
+        [InlineKeyboardButton(text="❌ Отмена", callback_data="adm:menu")],
+    ]
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def _announce_summary_text(data: dict[str, Any]) -> str:
+    is_copy = bool(data.get("src_message_id") and not data.get("text"))
+    kind = "Медиа / пересланный пост (1:1 с форматированием)" if is_copy else "Текстовый анонс"
+    preview = (data.get("preview_snippet") or data.get("text") or "Пост без текста")[:300]
+    btn_info = (
+        f"\n🔗 Кнопка: <b>{html.escape(data['btn_title'])}</b> → {html.escape(data['btn_url'])}"
+        if data.get("btn_title") and data.get("btn_url")
+        else ""
+    )
+    return (
+        "📢 <b>Быстрый анонс готов к отправке</b>\n\n"
+        f"📄 Тип: <b>{kind}</b>\n"
+        f"💬 Содержимое:\n<i>{html.escape(preview)}</i>"
+        f"{btn_info}\n\n"
+        "Настрой опции ниже или сразу выбери аудиторию для мгновенной рассылки:"
+    )
+
+
+@router.message(StateFilter("*"), Command("admin"))
+@router.message(StateFilter("*"), F.text == BTN_ADMIN)
 async def cmd_admin(message: Message, state: FSMContext, settings: Settings) -> None:
     if not _is_admin(message.from_user.id, settings):
-        await message.answer(
-            f"⛔ Нет доступа к админ-панели.\nТвой Telegram ID: <code>{message.from_user.id}</code>",
-            parse_mode="HTML",
-        )
+        if (message.text or "").startswith("/admin"):
+            await message.answer(
+                f"⛔ Нет доступа к админ-панели.\nТвой Telegram ID: <code>{message.from_user.id}</code>",
+                parse_mode="HTML",
+            )
         return
     await state.clear()
     await message.answer("🛠 <b>Админ-панель КБТ</b>", reply_markup=_admin_menu_kb(), parse_mode="HTML")
+
+
+@router.message(StateFilter("*"), Command("announce", "anons", "post"))
+@router.message(StateFilter("*"), F.text == BTN_ANNOUNCE)
+async def cmd_quick_announce(message: Message, state: FSMContext, db: Database, settings: Settings) -> None:
+    if not _is_admin(message.from_user.id, settings):
+        return
+    await state.clear()
+
+    raw_text = (message.text or "").strip()
+    if raw_text == BTN_ANNOUNCE:
+        inline_body = ""
+    else:
+        parts = raw_text.split(maxsplit=1)
+        inline_body = parts[1].strip() if len(parts) > 1 else ""
+
+    # Mode 1: /announce replied to any message (photo, video, formatted post, etc.)
+    if message.reply_to_message and not inline_body:
+        rep = message.reply_to_message
+        snippet = rep.text or rep.caption or f"[{rep.content_type}]"
+        draft = {
+            "text": "",
+            "src_chat_id": rep.chat.id,
+            "src_message_id": rep.message_id,
+            "preview_snippet": snippet,
+            "add_header": False,
+            "pin": False,
+            "silent": False,
+            "btn_title": "",
+            "btn_url": "",
+        }
+        await state.update_data(announce_draft=draft)
+        kb = await _announce_panel_kb(db, draft)
+        await message.answer(_announce_summary_text(draft), reply_markup=kb, parse_mode="HTML")
+        return
+
+    # Mode 2: /announce <text> in a single command
+    if inline_body:
+        draft = {
+            "text": inline_body[:3800],
+            "src_chat_id": None,
+            "src_message_id": None,
+            "preview_snippet": inline_body[:300],
+            "add_header": True,
+            "pin": False,
+            "silent": False,
+            "btn_title": "",
+            "btn_url": "",
+        }
+        await state.update_data(announce_draft=draft)
+        kb = await _announce_panel_kb(db, draft)
+        await message.answer(_announce_summary_text(draft), reply_markup=kb, parse_mode="HTML")
+        return
+
+    # Mode 3: Interactive prompt accepting text, photo, video, GIF, sticker, etc.
+    await state.set_state(AdminState.waiting_announce_post)
+    kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ Отмена", callback_data="adm:menu")]])
+    await message.answer(
+        "📢 <b>Быстрый анонс</b>\n\n"
+        "Отправь сюда пост для рассылки:\n"
+        "• обычный текст\n"
+        "• фото / видео / GIF с подписью и форматированием\n"
+        "• любой готовый пересланный пост\n\n"
+        "<i>Подсказка: можно также писать сразу <code>/announce Текст</code> или отвечать <code>/announce</code> на любое сообщение.</i>",
+        reply_markup=kb,
+        parse_mode="HTML",
+    )
+
+
+@router.callback_query(F.data.in_({"adm:announce", "adm:broadcast"}))
+async def cb_adm_announce_start(call: CallbackQuery, state: FSMContext, settings: Settings) -> None:
+    if not _is_admin(call.from_user.id, settings):
+        await call.answer("Нет доступа", show_alert=True)
+        return
+    await state.clear()
+    await state.set_state(AdminState.waiting_announce_post)
+    kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ Назад", callback_data="adm:menu")]])
+    await call.message.edit_text(
+        "📢 <b>Быстрый анонс</b>\n\n"
+        "Отправь сообщение для анонса — поддерживается текст, фото, видео, GIF и любое форматирование Telegram.\n\n"
+        "<i>Быстрая команда из любого места: <code>/announce Текст анонса</code></i>",
+        reply_markup=kb,
+        parse_mode="HTML",
+    )
+    await call.answer()
+
+
+@router.message(AdminState.waiting_announce_post)
+async def msg_announce_capture(message: Message, state: FSMContext, db: Database, settings: Settings) -> None:
+    if not _is_admin(message.from_user.id, settings):
+        return
+    is_plain_text = bool(message.text and not message.entities)
+    snippet = message.text or message.caption or f"[{message.content_type}]"
+    draft = {
+        "text": (message.text or "")[:3800] if is_plain_text else "",
+        "src_chat_id": None if is_plain_text else message.chat.id,
+        "src_message_id": None if is_plain_text else message.message_id,
+        "preview_snippet": snippet[:300],
+        "add_header": is_plain_text,
+        "pin": False,
+        "silent": False,
+        "btn_title": "",
+        "btn_url": "",
+    }
+    await state.set_state(None)
+    await state.update_data(announce_draft=draft)
+    kb = await _announce_panel_kb(db, draft)
+    await message.answer(_announce_summary_text(draft), reply_markup=kb, parse_mode="HTML")
+
+
+@router.callback_query(F.data.startswith("adm:an_tog:"))
+async def cb_announce_toggle(call: CallbackQuery, state: FSMContext, db: Database, settings: Settings) -> None:
+    if not _is_admin(call.from_user.id, settings):
+        return
+    st_data = await state.get_data()
+    draft = st_data.get("announce_draft")
+    if not draft:
+        await call.answer("Черновик анонса устарел, создай заново через /announce", show_alert=True)
+        return
+    flag = call.data.split(":")[2]
+    if flag == "hdr":
+        draft["add_header"] = not draft.get("add_header", True)
+    elif flag == "pin":
+        draft["pin"] = not draft.get("pin", False)
+    elif flag == "silent":
+        draft["silent"] = not draft.get("silent", False)
+    await state.update_data(announce_draft=draft)
+    kb = await _announce_panel_kb(db, draft)
+    await call.message.edit_text(_announce_summary_text(draft), reply_markup=kb, parse_mode="HTML")
+    await call.answer()
+
+
+@router.callback_query(F.data == "adm:an_btn")
+async def cb_announce_add_btn(call: CallbackQuery, state: FSMContext, settings: Settings) -> None:
+    if not _is_admin(call.from_user.id, settings):
+        return
+    st_data = await state.get_data()
+    if not st_data.get("announce_draft"):
+        await call.answer("Черновик анонса не найден", show_alert=True)
+        return
+    await state.set_state(AdminState.waiting_announce_btn)
+    kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ Назад к анонсу", callback_data="adm:an_back")]])
+    await call.message.edit_text(
+        "🔗 Отправь кнопку одной строкой в формате:\n"
+        "<code>Текст кнопки | https://t.me/...</code>",
+        reply_markup=kb,
+        parse_mode="HTML",
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data == "adm:an_btn_clear")
+async def cb_announce_clear_btn(call: CallbackQuery, state: FSMContext, db: Database, settings: Settings) -> None:
+    if not _is_admin(call.from_user.id, settings):
+        return
+    st_data = await state.get_data()
+    draft = st_data.get("announce_draft")
+    if not draft:
+        return
+    draft["btn_title"] = ""
+    draft["btn_url"] = ""
+    await state.update_data(announce_draft=draft)
+    kb = await _announce_panel_kb(db, draft)
+    await call.message.edit_text(_announce_summary_text(draft), reply_markup=kb, parse_mode="HTML")
+    await call.answer("Кнопка убрана")
+
+
+@router.callback_query(F.data == "adm:an_back")
+async def cb_announce_back(call: CallbackQuery, state: FSMContext, db: Database, settings: Settings) -> None:
+    if not _is_admin(call.from_user.id, settings):
+        return
+    await state.set_state(None)
+    st_data = await state.get_data()
+    draft = st_data.get("announce_draft")
+    if not draft:
+        await cb_adm_menu(call, state, settings)
+        return
+    kb = await _announce_panel_kb(db, draft)
+    await call.message.edit_text(_announce_summary_text(draft), reply_markup=kb, parse_mode="HTML")
+    await call.answer()
+
+
+@router.message(AdminState.waiting_announce_btn)
+async def msg_announce_btn_save(message: Message, state: FSMContext, db: Database, settings: Settings) -> None:
+    if not _is_admin(message.from_user.id, settings):
+        return
+    st_data = await state.get_data()
+    draft = st_data.get("announce_draft")
+    if not draft:
+        await state.clear()
+        return
+    raw = (message.text or "").strip()
+    if "|" not in raw:
+        await message.answer("Нужен формат: <code>Текст кнопки | https://...</code>", parse_mode="HTML")
+        return
+    title, url = [p.strip() for p in raw.split("|", 1)]
+    safe_url = sanitize_external_url(url)
+    if not title or not safe_url:
+        await message.answer("Ссылка должна начинаться с <code>https://</code> или <code>http://</code>.", parse_mode="HTML")
+        return
+    draft["btn_title"] = title[:48]
+    draft["btn_url"] = safe_url
+    await state.set_state(None)
+    await state.update_data(announce_draft=draft)
+    kb = await _announce_panel_kb(db, draft)
+    await message.answer(_announce_summary_text(draft), reply_markup=kb, parse_mode="HTML")
+
+
+@router.callback_query(F.data == "adm:an_preview")
+async def cb_announce_preview(call: CallbackQuery, state: FSMContext, settings: Settings) -> None:
+    if not _is_admin(call.from_user.id, settings):
+        return
+    st_data = await state.get_data()
+    draft = st_data.get("announce_draft")
+    if not draft:
+        await call.answer("Черновик анонса устарел", show_alert=True)
+        return
+    await deliver_announcement(
+        call.bot,
+        [call.from_user.id],
+        text=draft.get("text", ""),
+        src_chat_id=draft.get("src_chat_id"),
+        src_message_id=draft.get("src_message_id"),
+        add_header=bool(draft.get("add_header", True)),
+        pin=False,
+        silent=True,
+        btn_title=draft.get("btn_title", ""),
+        btn_url=draft.get("btn_url", ""),
+    )
+    await call.answer("Тестовый анонс отправлен тебе в чат!")
+
+
+@router.callback_query(F.data.startswith("adm:an_send:"))
+async def cb_announce_send(call: CallbackQuery, state: FSMContext, db: Database, settings: Settings) -> None:
+    if not _is_admin(call.from_user.id, settings):
+        return
+    st_data = await state.get_data()
+    draft = st_data.get("announce_draft")
+    if not draft:
+        await call.answer("Черновик анонса уже отправлен или устарел", show_alert=True)
+        return
+    aud = call.data.split(":")[2]
+    if aud not in AUDIENCE_LABELS:
+        aud = "all"
+
+    await state.clear()
+    targets = await db.list_broadcast_targets(aud)
+    await call.message.edit_text(
+        f"⏳ Отправляю анонс аудитории <b>{AUDIENCE_LABELS[aud]}</b> ({len(targets)} чел.)...",
+        parse_mode="HTML",
+    )
+    await call.answer()
+
+    stats = await deliver_announcement(
+        call.bot,
+        targets,
+        text=draft.get("text", ""),
+        src_chat_id=draft.get("src_chat_id"),
+        src_message_id=draft.get("src_message_id"),
+        add_header=bool(draft.get("add_header", True)),
+        pin=bool(draft.get("pin", False)),
+        silent=bool(draft.get("silent", False)),
+        btn_title=draft.get("btn_title", ""),
+        btn_url=draft.get("btn_url", ""),
+    )
+    pin_line = f"\n📌 Закреплено: <b>{stats['pinned']}</b>" if draft.get("pin") else ""
+    await call.message.edit_text(
+        f"✅ <b>Анонс отправлен!</b>\n"
+        f"Аудитория: <b>{AUDIENCE_LABELS[aud]}</b>\n"
+        f"Доставлено: <b>{stats['ok']}</b> из <b>{stats['total']}</b> · Недоступны: <b>{stats['fail']}</b>"
+        f"{pin_line}",
+        reply_markup=_admin_menu_kb(),
+        parse_mode="HTML",
+    )
 
 
 @router.callback_query(F.data == "adm:menu")
@@ -189,7 +637,11 @@ async def cb_adm_games(call: CallbackQuery, db: Database, settings: Settings) ->
     ]
     rows.append([InlineKeyboardButton(text="➕ Добавить дисциплину", callback_data="adm:add_game")])
     rows.append([InlineKeyboardButton(text="⬅️ Назад", callback_data="adm:esports")])
-    await call.message.edit_text("🕹 <b>Дисциплины киберспорта</b> (нажми, чтобы вкл/выкл):", reply_markup=InlineKeyboardMarkup(inline_keyboard=rows), parse_mode="HTML")
+    await call.message.edit_text(
+        "🕹 <b>Дисциплины киберспорта</b> (нажми, чтобы вкл/выкл):",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+        parse_mode="HTML",
+    )
     await call.answer()
 
 
@@ -233,7 +685,11 @@ async def msg_new_game(message: Message, state: FSMContext, db: Database, settin
         await state.clear()
         return
     await state.clear()
-    await message.answer(f"✅ Дисциплина <b>{html.escape(name)}</b> (до {size} чел.) добавлена!", reply_markup=_admin_menu_kb(), parse_mode="HTML")
+    await message.answer(
+        f"✅ Дисциплина <b>{html.escape(name)}</b> (до {size} чел.) добавлена!",
+        reply_markup=_admin_menu_kb(),
+        parse_mode="HTML",
+    )
 
 
 @router.callback_query(F.data.startswith("adm:set:"))
@@ -371,60 +827,3 @@ async def cb_del_t(call: CallbackQuery, db: Database, settings: Settings) -> Non
         if existing and existing.get("avatar_url"):
             remove_uploaded_image(existing["avatar_url"], settings.resolved_uploads_dir)
     await cb_adm_mod(call, db, settings)
-
-
-@router.callback_query(F.data == "adm:broadcast")
-async def cb_broadcast(call: CallbackQuery, settings: Settings) -> None:
-    if not _is_admin(call.from_user.id, settings):
-        return
-    kb = InlineKeyboardMarkup(
-        inline_keyboard=[
-            [InlineKeyboardButton(text="👥 Всем пользователям", callback_data="adm:bc:all")],
-            [
-                InlineKeyboardButton(text="💻 1905 года", callback_data="adm:bc:it"),
-                InlineKeyboardButton(text="💼 Авиамоторная", callback_data="adm:bc:economy"),
-            ],
-            [
-                InlineKeyboardButton(text="🎓 Студентам", callback_data="adm:bc:student"),
-                InlineKeyboardButton(text="👨‍🏫 Преподавателям", callback_data="adm:bc:teacher"),
-            ],
-            [InlineKeyboardButton(text="⬅️ Назад", callback_data="adm:menu")],
-        ]
-    )
-    await call.message.edit_text("📢 Выбери аудиторию для рассылки:", reply_markup=kb)
-    await call.answer()
-
-
-@router.callback_query(F.data.startswith("adm:bc:"))
-async def cb_bc_audience(call: CallbackQuery, state: FSMContext, settings: Settings) -> None:
-    if not _is_admin(call.from_user.id, settings):
-        return
-    aud = call.data.split(":")[2]
-    await state.set_state(AdminState.waiting_broadcast_text)
-    await state.update_data(audience=aud)
-    await call.message.edit_text(f"Отправь текст рассылки для аудитории <code>{aud}</code>:", parse_mode="HTML")
-    await call.answer()
-
-
-@router.message(AdminState.waiting_broadcast_text)
-async def msg_broadcast_send(message: Message, state: FSMContext, db: Database, settings: Settings) -> None:
-    if not _is_admin(message.from_user.id, settings):
-        return
-    data = await state.get_data()
-    aud = data.get("audience", "all")
-    await state.clear()
-    targets = await db.list_broadcast_targets(aud)
-    ok = 0
-    fail = 0
-    for uid in targets:
-        try:
-            await message.bot.send_message(uid, (message.text or "")[:4000])
-            ok += 1
-        except Exception:
-            fail += 1
-        await asyncio.sleep(0.04)
-    await message.answer(
-        f"📢 Рассылка завершена.\nДоставлено: <b>{ok}</b> · Ошибок: <b>{fail}</b>",
-        reply_markup=_admin_menu_kb(),
-        parse_mode="HTML",
-    )

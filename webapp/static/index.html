@@ -432,8 +432,35 @@
       <div class="sheet-handle" aria-hidden="true"></div>
       <div class="modal-head">
         <button class="ios-link-btn close-modal" type="button">Готово</button>
-        <h3>Модерация</h3>
+        <h3>Админ-панель</h3>
         <button class="ios-close-circle close-modal" type="button" aria-label="Закрыть">✕</button>
+      </div>
+
+      <div class="ios-section-header">БЫСТРЫЙ АНОНС В БОТА</div>
+      <div class="ios-group" style="padding:12px 14px;">
+        <div class="stack" style="gap:10px;">
+          <div class="row-between">
+            <span class="ios-cell-label">Аудитория</span>
+            <select id="adm-an-audience" class="ios-cell-select">
+              <option value="all">Всем пользователям</option>
+              <option value="it">Корпус 1905 года</option>
+              <option value="economy">Корпус Авиамоторная</option>
+              <option value="student">Студентам</option>
+              <option value="teacher">Преподавателям</option>
+            </select>
+          </div>
+          <textarea id="adm-an-text" rows="3" maxlength="3500" placeholder="Текст анонса для отправки в Telegram-бот..."></textarea>
+          <div class="filters-grid">
+            <input id="adm-an-btn-title" type="text" maxlength="48" placeholder="Кнопка (опционально)">
+            <input id="adm-an-btn-url" type="url" maxlength="300" placeholder="https://t.me/...">
+          </div>
+          <div class="row-between">
+            <label class="ios-cell-sub" style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+              <input id="adm-an-pin" type="checkbox"> Закрепить в чате
+            </label>
+            <button id="btn-adm-announce" class="btn btn-primary btn-sm pressable ripple-host" type="button">Отправить анонс</button>
+          </div>
+        </div>
       </div>
 
       <div class="ios-section-header">АВТОУДАЛЕНИЕ НЕАКТИВНЫХ</div>
@@ -472,6 +499,6 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/static/app.js?v=apple2"></script>
+  <script src="/static/app.js?v=apple3"></script>
 </body>
 </html>

@@ -14,15 +14,19 @@ BTN_ABOUT = "ℹ️ О нас"
 BTN_BELLS = "⏰ Звонки"
 BTN_PROFILE = "⚙️ Профиль"
 BTN_MINIAPP = "📱 Открыть Mini App"
+BTN_ANNOUNCE = "📢 Анонс"
+BTN_ADMIN = "🛠 Админка"
 
 
-def build_main_keyboard(settings: Settings) -> ReplyKeyboardMarkup:
+def build_main_keyboard(settings: Settings, *, is_admin: bool = False) -> ReplyKeyboardMarkup:
     rows = [
         [KeyboardButton(text=BTN_TODAY), KeyboardButton(text=BTN_TOMORROW)],
         [KeyboardButton(text=BTN_DATES), KeyboardButton(text=BTN_NOTIFS)],
         [KeyboardButton(text=BTN_ESPORTS), KeyboardButton(text=BTN_ABOUT)],
         [KeyboardButton(text=BTN_BELLS), KeyboardButton(text=BTN_PROFILE)],
     ]
+    if is_admin:
+        rows.append([KeyboardButton(text=BTN_ANNOUNCE), KeyboardButton(text=BTN_ADMIN)])
     if settings.has_https_miniapp:
         rows.append(
             [

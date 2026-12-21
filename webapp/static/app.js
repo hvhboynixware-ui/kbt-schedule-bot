@@ -1021,6 +1021,43 @@ document.getElementById("btn-adm-cleanup").addEventListener("click", async () =>
   } catch (err) { toast(err.message, true); }
 });
 
+document.getElementById("btn-adm-announce").addEventListener("click", async (e) => {
+  const btn = e.currentTarget;
+  const textEl = document.getElementById("adm-an-text");
+  const text = textEl.value.trim();
+  if (text.length < 2) {
+    toast("Введи текст анонса", true);
+    return;
+  }
+  btn.disabled = true;
+  const prevLabel = btn.textContent;
+  btn.textContent = "Отправка...";
+  try {
+    const res = await api("/api/admin/announce", {
+      method: "POST",
+      body: JSON.stringify({
+        audience: document.getElementById("adm-an-audience").value,
+        text,
+        add_header: true,
+        pin: document.getElementById("adm-an-pin").checked,
+        silent: false,
+        button_title: document.getElementById("adm-an-btn-title").value.trim(),
+        button_url: document.getElementById("adm-an-btn-url").value.trim(),
+      }),
+    });
+    textEl.value = "";
+    document.getElementById("adm-an-btn-title").value = "";
+    document.getElementById("adm-an-btn-url").value = "";
+    document.getElementById("adm-an-pin").checked = false;
+    toast(`Анонс доставлен: ${res.ok} из ${res.total}`);
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = prevLabel;
+  }
+});
+
 document.querySelectorAll(".sch-role-btn").forEach((b) => {
   b.addEventListener("click", async () => {
     haptic("select");

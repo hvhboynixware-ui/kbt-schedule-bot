@@ -170,9 +170,10 @@ async def cmd_start(message: Message, state: FSMContext, db: Database, settings:
         username=message.from_user.username or "",
         full_name=message.from_user.full_name or "",
     )
+    is_adm = message.from_user.id in settings.admin_id_set
     await message.answer(
         "👋 Привет! Я бот расписания и киберспорта <b>ГБПОУ КБТ</b>.",
-        reply_markup=build_main_keyboard(settings),
+        reply_markup=build_main_keyboard(settings, is_admin=is_adm),
         parse_mode="HTML",
     )
     await _send_profile_summary(message, db, settings, message.from_user.id)

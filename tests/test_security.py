@@ -274,3 +274,80 @@ async def test_bot_middleware_and_ssrf_guard():
                 await svc._fetch_text(session, "https://evil.example/rasp")
     finally:
         await db.close()
+
+
+@pytest.mark.asyncio
+async def test_admin_announce_endpoint_and_delivery(monkeypatch):
+    monkeypatch.setenv("ALLOW_DEV_AUTH", "true")
+    monkeypatch.setenv("ADMIN_IDS", "9001")
+    get_settings.cache_clear()
+
+    sent_messages: list[tuple[int, str, object]] = []
+    pinned_messages: list[tuple[int, int]] = []
+
+    class DummyBot:
+        async def send_message(self, chat_id: int, text: str, **kwargs):
+            sent_messages.append((chat_id, text, kwargs.get("reply_markup")))
+            return SimpleNamespace(message_id=555)
+
+        async def pin_chat_message(self, chat_id: int, message_id: int, **kwargs):
+            pinned_messages.append((chat_id, message_id))
+
+    settings = Settings(db_path=":memory:", allow_dev_auth=True, admin_ids="9001")
+    db = Database(":memory:", settings=settings)
+    await db.init()
+    try:
+        await db.upsert_user(101, role="student", campus="it", group_name="ИС21-25")
+        await db.upsert_user(102, role="student", campus="economy", group_name="Б-11/26")
+
+        app = create_web_app(db=db, bot=DummyBot())
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            # Non-admin rejected with 403
+            r_forbid = await client.post(
+                "/api/admin/announce",
+                headers={"X-Dev-User-Id": "101"},
+                json={"audience": "all", "text": "Hack attempt"},
+            )
+            assert r_forbid.status_code == 403
+
+            # Admin with unsafe javascript: button URL rejected with 400
+            r_xss_btn = await client.post(
+                "/api/admin/announce",
+                headers={"X-Dev-User-Id": "9001"},
+                json={
+                    "audience": "all",
+                    "text": "Tournament!",
+                    "button_title": "Click",
+                    "button_url": "javascript:alert(1)",
+                },
+            )
+            assert r_xss_btn.status_code == 400
+
+            # Admin sends valid announcement to campus 'it' with pin + button
+            r_ok = await client.post(
+                "/api/admin/announce",
+                headers={"X-Dev-User-Id": "9001"},
+                json={
+                    "audience": "it",
+                    "text": "Турнир по CS2 <script> в 18:00!",
+                    "pin": True,
+                    "button_title": "Чат киберспорта",
+                    "button_url": "https://t.me/example",
+                },
+            )
+            assert r_ok.status_code == 200
+            body = r_ok.json()
+            assert body["success"] is True
+            assert body["ok"] == 1 and body["total"] == 1
+            assert body["pinned"] == 1
+
+            assert len(sent_messages) == 1
+            uid, msg_html, markup = sent_messages[0]
+            assert uid == 101
+            assert "&lt;script&gt;" in msg_html
+            assert markup is not None
+            assert pinned_messages == [(101, 555)]
+    finally:
+        get_settings.cache_clear()
+        await db.close()
